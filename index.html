@@ -1,294 +1,481 @@
-// =============================================
-//  Café Work Log — Google Apps Script
-// =============================================
-const SPREADSHEET_ID = '1vvRE6k8rlCVFRX6zCR-2SjK034Qh_pcvTg4FNgNfxtc';
-const SHEET_NAME = '勤怠日報';
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Café Timesheet</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            cream: '#FAF6F1',
+            latte: '#E8DDD0',
+            mocha: '#8B6E5A',
+            espresso: '#4A3728',
+            sage: '#7A9E7E',
+            olive: '#5C7A5C',
+            sand: '#C9B99A',
+            warm: '#F5EFE6',
+          },
+          fontFamily: {
+            serif: ['"Noto Serif JP"', 'Georgia', 'serif'],
+            sans: ['"Noto Sans JP"', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;700&family=Noto+Serif+JP:wght@400;700&display=swap" rel="stylesheet" />
+  <style>
+    body { background-color: #FAF6F1; font-family: 'Noto Sans JP', sans-serif; }
+    .leaf-pattern {
+      background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%238B6E5A' fill-opacity='0.04'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+    }
+    input[type="time"]::-webkit-calendar-picker-indicator { filter: invert(40%) sepia(20%) saturate(500%) hue-rotate(340deg); cursor: pointer; }
+    .status-badge { transition: all 0.3s ease; }
+    .btn-primary { transition: all 0.2s ease; }
+    .btn-primary:active { transform: scale(0.97); }
+    textarea:focus, input:focus { outline: none; }
+    .card-shadow { box-shadow: 0 2px 12px rgba(74, 55, 40, 0.08); }
+    .section-divider { background: linear-gradient(to right, transparent, #C9B99A, transparent); height: 1px; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
 
-// --------------- LINE Bot 設定 ---------------
-const LINE_TOKEN = 'axeFIGWDn4r3ZPwYPmTvk1gejQRKZM5I26zRhC1hb87X9HvksU/cx4iyDq+DlY2Kip8WtDtKN9MtPkMyEg+L0FoPdwDzJKNfJYdsuYoqVKYLWlTid8yMS1fJzrLifR5JvubZIT01elUKwNQT9WLSpAdB04t89/1O/w1cDnyilFU=';
+const DEFAULT_USERS = ['田中 さくら', '山本 けんじ'];
 
-// ▼ ユーザーIDを取得後にここに追加してください
-// 例: const USER_IDS = ['Uxxxxxxxxx', 'Uyyyyyyyyy'];
-const USER_IDS = ['Ued5e469534170498bd23cdb543663375', 'U5b494f6781edbdebe09dfa4ca9d95ea3'];
-
-// --------------- LINE メッセージ送信 ---------------
-
-function sendLineMessage(userId, message) {
-  UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
-    method: 'post',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + LINE_TOKEN
-    },
-    payload: JSON.stringify({
-      to: userId,
-      messages: [{ type: 'text', text: message }]
-    })
-  });
-}
-
-function sendToAll(message) {
-  USER_IDS.forEach(id => sendLineMessage(id, message));
-}
-
-// --------------- 朝の通知（毎朝9時にトリガー設定） ---------------
-
-function morningReminder() {
-  sendToAll('☀️ おはようございます！\n勤務開始を記録しましょう☕\n\n👉 https://koupj-droid.github.io/work-log/');
-}
-
-// --------------- 夜の通知（毎夜21時にトリガー設定） ---------------
-
-function eveningReminder() {
-  sendToAll('🌙 お疲れさまです！\n日報の入力はお済みですか？📝\n\n👉 https://koupj-droid.github.io/work-log/');
-}
-
-// --------------- Web App エントリポイント ---------------
-
-function doPost(e) {
+function loadUsers() {
   try {
-    const body = JSON.parse(e.postData.contents);
-
-    // LINEからのWebhookの場合
-    if (body.events && body.events.length > 0) {
-      const event = body.events[0];
-      const userId = event.source.userId;
-      const replyToken = event.replyToken;
-
-      // ユーザーIDをスプレッドシートに記録
-      const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-      let sheet = ss.getSheetByName('ユーザーID');
-      if (!sheet) sheet = ss.insertSheet('ユーザーID');
-      sheet.appendRow([new Date(), userId]);
-
-      // ユーザーIDをLINEに返信
-      replyMessage(replyToken, 'あなたのID: ' + userId);
-      return ContentService.createTextOutput('OK');
-    }
-
-    // アプリからのデータの場合
-    writeRow(body);
-    return jsonResponse({ status: 'ok', message: '記録しました' });
-
-  } catch (err) {
-    return jsonResponse({ status: 'error', message: err.message }, true);
-  }
+    const saved = localStorage.getItem('worklog_users');
+    return saved ? JSON.parse(saved) : DEFAULT_USERS;
+  } catch { return DEFAULT_USERS; }
 }
 
-function replyMessage(replyToken, message) {
-  UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
-    method: 'post',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + LINE_TOKEN
-    },
-    payload: JSON.stringify({
-      replyToken: replyToken,
-      messages: [{ type: 'text', text: message }]
-    })
-  });
+const INITIAL_SHIFTS = () => [
+  { start: '', end: '' },
+  { start: '', end: '' },
+  { start: '', end: '' },
+];
+
+const INITIAL_REPORT = () => ({
+  done: '',
+  learned: '',
+  consulted: '',
+  tomorrow: '',
+});
+
+function getNow() {
+  const now = new Date();
+  return now.toTimeString().slice(0, 5);
 }
 
-function doGet(e) {
-  return jsonResponse({ status: 'ok', message: 'Café Work Log API is running' });
+function calcMinutes(start, end) {
+  if (!start || !end) return 0;
+  const [sh, sm] = start.split(':').map(Number);
+  const [eh, em] = end.split(':').map(Number);
+  const diff = (eh * 60 + em) - (sh * 60 + sm);
+  return diff > 0 ? diff : 0;
 }
-
-// --------------- スプレッドシートへの書き込み ---------------
-
-function writeRow(data) {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  let sheet = ss.getSheetByName(SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.insertSheet(SHEET_NAME);
-    appendHeader(sheet);
-  } else if (sheet.getLastRow() === 0) {
-    appendHeader(sheet);
-  }
-  const { user, date, shifts, totalMinutes, report, submittedAt } = data;
-  const totalFormatted = formatMinutes(totalMinutes);
-  const s1s = shifts[0]?.start || '';
-  const s1e = shifts[0]?.end   || '';
-  const s2s = shifts[1]?.start || '';
-  const s2e = shifts[1]?.end   || '';
-  const s3s = shifts[2]?.start || '';
-  const s3e = shifts[2]?.end   || '';
-  sheet.appendRow([
-    submittedAt, date, user,
-    s1s, s1e, s2s, s2e, s3s, s3e,
-    totalFormatted,
-    report.done, report.learned, report.consulted, report.tomorrow,
-  ]);
-}
-
-function appendHeader(sheet) {
-  sheet.appendRow([
-    '送信日時', '日付', '名前',
-    '1回目 開始', '1回目 終了',
-    '2回目 開始', '2回目 終了',
-    '3回目 開始', '3回目 終了',
-    '合計時間',
-    '今日やったこと', '今日の学び', 'Claudeに相談したこと', '明日やること',
-  ]);
-  const header = sheet.getRange(1, 1, 1, 14);
-  header.setBackground('#4A3728');
-  header.setFontColor('#FAF6F1');
-  header.setFontWeight('bold');
-  sheet.setFrozenRows(1);
-  sheet.setColumnWidth(1, 160);
-  sheet.setColumnWidth(2, 120);
-  sheet.setColumnWidth(3, 120);
-  [4,5,6,7,8,9].forEach(c => sheet.setColumnWidth(c, 90));
-  sheet.setColumnWidth(10, 100);
-  [11,12,13,14].forEach(c => sheet.setColumnWidth(c, 220));
-}
-
-// --------------- 週報（毎週月曜日にトリガー設定） ---------------
-
-function weeklyReport() {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const sheet = ss.getSheetByName(SHEET_NAME);
-  if (!sheet) return;
-
-  // 先週の月曜〜日曜を取得
-  const today = new Date();
-  const lastMonday = new Date(today);
-  lastMonday.setDate(today.getDate() - today.getDay() - 6);
-  lastMonday.setHours(0, 0, 0, 0);
-  const lastSunday = new Date(lastMonday);
-  lastSunday.setDate(lastMonday.getDate() + 6);
-  lastSunday.setHours(23, 59, 59, 0);
-
-  const label = formatDateLabel(lastMonday) + ' 〜 ' + formatDateLabel(lastSunday);
-
-  // ユーザーごとに集計
-  const users = getUsersFromSheet(sheet);
-  users.forEach(userName => {
-    const rows = getRowsByUserAndRange(sheet, userName, lastMonday, lastSunday);
-    if (rows.length === 0) return;
-
-    let totalMins = 0;
-    const dayLines = [];
-    const learnedList = [];
-
-    rows.forEach(row => {
-      const mins = parseMinutesFromText(row[9]);
-      totalMins += mins;
-      const dateStr = row[1];
-      const dow = getDayOfWeek(dateStr);
-      dayLines.push(`${dow} ${formatMinutes(mins)}`);
-      if (row[11]) learnedList.push('・' + row[11]);
-    });
-
-    let msg = `📊 週報レポート\n`;
-    msg += `${label}\n`;
-    msg += `━━━━━━━━━━━━━━\n`;
-    msg += `👤 ${userName}\n`;
-    msg += `⏱ 合計勤務時間：${formatMinutes(totalMins)}\n`;
-    msg += `📅 勤務日数：${rows.length}日\n\n`;
-    msg += `📅 日別\n${dayLines.join('\n')}`;
-    if (learnedList.length > 0) {
-      msg += `\n\n📝 今週の学び\n${learnedList.join('\n')}`;
-    }
-    msg += `\n━━━━━━━━━━━━━━`;
-
-    sendToAll(msg);
-  });
-}
-
-// --------------- 月次レポート（毎月1日にトリガー設定） ---------------
-
-function monthlyReport() {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const sheet = ss.getSheetByName(SHEET_NAME);
-  if (!sheet) return;
-
-  // 先月の範囲を取得
-  const today = new Date();
-  const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  const lastDay  = new Date(today.getFullYear(), today.getMonth(), 0);
-  lastDay.setHours(23, 59, 59, 0);
-
-  const monthLabel = firstDay.getFullYear() + '年' + (firstDay.getMonth() + 1) + '月';
-
-  const users = getUsersFromSheet(sheet);
-  users.forEach(userName => {
-    const rows = getRowsByUserAndRange(sheet, userName, firstDay, lastDay);
-    if (rows.length === 0) return;
-
-    let totalMins = 0;
-    const learnedList = [];
-
-    rows.forEach(row => {
-      totalMins += parseMinutesFromText(row[9]);
-      if (row[11]) learnedList.push('・' + row[11]);
-    });
-
-    const avgMins = rows.length > 0 ? Math.floor(totalMins / rows.length) : 0;
-
-    let msg = `📈 月次レポート（${monthLabel}）\n`;
-    msg += `━━━━━━━━━━━━━━\n`;
-    msg += `👤 ${userName}\n`;
-    msg += `⏱ 合計勤務時間：${formatMinutes(totalMins)}\n`;
-    msg += `📅 勤務日数：${rows.length}日\n`;
-    msg += `⌛ 平均勤務時間：${formatMinutes(avgMins)}\n`;
-    if (learnedList.length > 0) {
-      msg += `\n📝 今月の学び\n${learnedList.slice(0, 5).join('\n')}`;
-      if (learnedList.length > 5) msg += `\n  他${learnedList.length - 5}件...`;
-    }
-    msg += `\n━━━━━━━━━━━━━━`;
-
-    sendToAll(msg);
-  });
-}
-
-// --------------- レポート用ヘルパー関数 ---------------
-
-function getUsersFromSheet(sheet) {
-  const data = sheet.getDataRange().getValues();
-  const users = new Set();
-  for (let i = 1; i < data.length; i++) {
-    if (data[i][2]) users.add(data[i][2]);
-  }
-  return Array.from(users);
-}
-
-function getRowsByUserAndRange(sheet, userName, from, to) {
-  const data = sheet.getDataRange().getValues();
-  return data.slice(1).filter(row => {
-    if (row[2] !== userName) return false;
-    const d = new Date(row[1]);
-    return d >= from && d <= to;
-  });
-}
-
-function parseMinutesFromText(text) {
-  if (!text) return 0;
-  const match = String(text).match(/(\d+)時間\s*(\d+)分/);
-  if (!match) return 0;
-  return parseInt(match[1]) * 60 + parseInt(match[2]);
-}
-
-function formatDateLabel(date) {
-  return (date.getMonth() + 1) + '/' + date.getDate();
-}
-
-function getDayOfWeek(dateStr) {
-  const days = ['日', '月', '火', '水', '木', '金', '土'];
-  const d = new Date(dateStr);
-  return isNaN(d) ? '' : days[d.getDay()];
-}
-
-// --------------- ユーティリティ ---------------
 
 function formatMinutes(mins) {
-  if (!mins || mins === 0) return '0時間 0分';
+  if (mins === 0) return '0時間 0分';
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return `${h}時間 ${m}分`;
 }
 
-function jsonResponse(obj, isError) {
-  const output = ContentService.createTextOutput(JSON.stringify(obj));
-  output.setMimeType(ContentService.MimeType.JSON);
-  return output;
+function StatusBadge({ status }) {
+  const styles = {
+    '勤務外':       'bg-latte text-mocha',
+    '1回目 勤務中': 'bg-sage/20 text-olive border border-sage/40',
+    '2回目 勤務中': 'bg-sage/30 text-olive border border-sage/50',
+    '3回目 勤務中': 'bg-sage/40 text-olive border border-sage/60',
+    '本日終了':     'bg-espresso/10 text-espresso border border-espresso/20',
+  };
+  const icons = {
+    '勤務外': '☕',
+    '1回目 勤務中': '🌿',
+    '2回目 勤務中': '🌿',
+    '3回目 勤務中': '🌿',
+    '本日終了': '✨',
+  };
+  return (
+    <span className={`status-badge inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium ${styles[status] || styles['勤務外']}`}>
+      <span>{icons[status] || '☕'}</span>
+      {status}
+    </span>
+  );
 }
+
+function ShiftRow({ idx, shift, active, onStartTime, onEndTime, editMode }) {
+  const labels = ['1回目', '2回目', '3回目'];
+  const mins = calcMinutes(shift.start, shift.end);
+  const isEmpty = !shift.start && !shift.end;
+  const isActive = active === idx;
+
+  if (!editMode && isEmpty) return null;
+
+  return (
+    <div className={`rounded-xl p-3.5 transition-all ${isActive ? 'bg-sage/10 border border-sage/30' : 'bg-warm border border-latte'}`}>
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-xs font-medium text-mocha tracking-wide">{labels[idx]}</span>
+        {mins > 0 && (
+          <span className="text-xs text-sage font-medium">{formatMinutes(mins)}</span>
+        )}
+        {isActive && (
+          <span className="text-xs text-sage animate-pulse">● 記録中</span>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="flex-1">
+          <label className="text-xs text-sand mb-1 block">開始</label>
+          <input
+            type="time"
+            value={shift.start}
+            onChange={e => onStartTime(idx, e.target.value)}
+            className="w-full bg-cream border border-latte rounded-lg px-3 py-2 text-sm text-espresso focus:border-mocha/50 focus:ring-1 focus:ring-mocha/20"
+          />
+        </div>
+        <div className="text-sand mt-5">–</div>
+        <div className="flex-1">
+          <label className="text-xs text-sand mb-1 block">終了</label>
+          <input
+            type="time"
+            value={shift.end}
+            onChange={e => onEndTime(idx, e.target.value)}
+            className="w-full bg-cream border border-latte rounded-lg px-3 py-2 text-sm text-espresso focus:border-mocha/50 focus:ring-1 focus:ring-mocha/20"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReportField({ label, icon, value, onChange, placeholder }) {
+  return (
+    <div>
+      <label className="flex items-center gap-1.5 text-sm font-medium text-espresso mb-2">
+        <span>{icon}</span>{label}
+      </label>
+      <textarea
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={placeholder}
+        rows={3}
+        className="w-full bg-cream border border-latte rounded-xl px-4 py-3 text-sm text-espresso placeholder-sand/70 focus:border-mocha/40 focus:ring-1 focus:ring-mocha/20 resize-none leading-relaxed"
+      />
+    </div>
+  );
+}
+
+function App() {
+  const [users, setUsers] = useState(loadUsers);
+  const [user, setUser] = useState(() => loadUsers()[0]);
+  const [editingNames, setEditingNames] = useState(false);
+  const [draftNames, setDraftNames] = useState(loadUsers);
+  const [date, setDate] = useState('');
+  const [shifts, setShifts] = useState(INITIAL_SHIFTS());
+  const [activeShift, setActiveShift] = useState(null);
+  const [editMode, setEditMode] = useState(false);
+  const [report, setReport] = useState(INITIAL_REPORT());
+  const [submitted, setSubmitted] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
+
+  const saveNames = () => {
+    const trimmed = draftNames.map(n => n.trim() || '名前未設定');
+    setUsers(trimmed);
+    setUser(prev => {
+      const idx = users.indexOf(prev);
+      return trimmed[idx >= 0 ? idx : 0];
+    });
+    localStorage.setItem('worklog_users', JSON.stringify(trimmed));
+    setEditingNames(false);
+    showToast('✅ 名前を保存しました');
+  };
+
+  // ▼ GASデプロイ後にURLを貼り付けてください
+  const GAS_URL = 'https://script.google.com/macros/s/AKfycbwnk8Yh3Ggo9QYX5x9-pxO0JCG3qC3tpq2YhR8OscCKG_yK0OWZWcWXVNipc2lHJKDl/exec';
+
+  useEffect(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    setDate(`${y}-${m}-${d}`);
+  }, []);
+
+  const showToast = (msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 2800);
+  };
+
+  const totalMins = shifts.reduce((sum, s) => sum + calcMinutes(s.start, s.end), 0);
+
+  const getStatus = () => {
+    if (activeShift !== null) return `${activeShift + 1}回目 勤務中`;
+    if (shifts.some(s => s.start || s.end)) return '本日終了';
+    return '勤務外';
+  };
+
+  const handleClockBtn = () => {
+    if (activeShift === null) {
+      // Start next available shift
+      const nextIdx = shifts.findIndex(s => !s.start && !s.end);
+      if (nextIdx === -1) { showToast('本日の勤務記録は上限（3回）に達しています'); return; }
+      const updated = shifts.map((s, i) => i === nextIdx ? { ...s, start: getNow() } : s);
+      setShifts(updated);
+      setActiveShift(nextIdx);
+      showToast(`${nextIdx + 1}回目の勤務を開始しました`);
+    } else {
+      // End current shift
+      const updated = shifts.map((s, i) => i === activeShift ? { ...s, end: getNow() } : s);
+      setShifts(updated);
+      setActiveShift(null);
+      showToast(`${activeShift + 1}回目の勤務を終了しました`);
+    }
+  };
+
+  const setStart = (idx, val) => setShifts(prev => prev.map((s, i) => i === idx ? { ...s, start: val } : s));
+  const setEnd   = (idx, val) => setShifts(prev => prev.map((s, i) => i === idx ? { ...s, end:   val } : s));
+
+  const handleSubmit = async () => {
+    if (sending) return;
+    setSending(true);
+
+    const payload = {
+      user,
+      date,
+      shifts,
+      totalMinutes: totalMins,
+      report,
+      submittedAt: new Date().toLocaleString('ja-JP'),
+    };
+
+    try {
+      // no-cors モードで送信（GAS Web App は CORS ヘッダーを返せないため）
+      await fetch(GAS_URL, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      setSubmitted(true);
+      showToast('✅ スプレッドシートへ送信しました！');
+      setTimeout(() => setSubmitted(false), 4000);
+    } catch (err) {
+      showToast('❌ 送信に失敗しました。URLを確認してください。');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const fmtDate = (d) => {
+    if (!d) return '';
+    const [y, m, day] = d.split('-');
+    const weekdays = ['日','月','火','水','木','金','土'];
+    const w = weekdays[new Date(d).getDay()];
+    return `${y}年 ${parseInt(m)}月 ${parseInt(day)}日（${w}）`;
+  };
+
+  const status = getStatus();
+  const canStart = activeShift === null && shifts.filter(s => s.start).length < 3;
+  const isWorking = activeShift !== null;
+
+  return (
+    <div className="min-h-screen leaf-pattern">
+      {/* Toast */}
+      {toastMsg && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-espresso text-cream text-sm px-5 py-2.5 rounded-full shadow-lg transition-all">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Header */}
+      <header className="bg-espresso text-cream px-5 pt-10 pb-6">
+        <p className="text-sand/70 text-xs tracking-widest mb-1 font-light">DAILY TIMESHEET</p>
+        <h1 className="font-serif text-2xl tracking-wide mb-0.5">Work Log</h1>
+        <p className="text-sand/60 text-xs">{fmtDate(date)}</p>
+      </header>
+
+      {/* User Select */}
+      <div className="bg-mocha px-5 py-3">
+        {editingNames ? (
+          <div>
+            <p className="text-cream/60 text-xs mb-2">名前を編集</p>
+            <div className="flex gap-2 mb-2">
+              {draftNames.map((n, i) => (
+                <input
+                  key={i}
+                  value={n}
+                  onChange={e => setDraftNames(prev => prev.map((v, j) => j === i ? e.target.value : v))}
+                  className="flex-1 bg-cream/20 border border-cream/30 rounded-lg px-3 py-1.5 text-sm text-cream placeholder-cream/40 focus:bg-cream/30 focus:outline-none"
+                  placeholder={`名前 ${i + 1}`}
+                />
+              ))}
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => { setDraftNames(users); setEditingNames(false); }} className="text-xs text-cream/50 px-3 py-1">キャンセル</button>
+              <button onClick={saveNames} className="text-xs bg-cream text-espresso px-4 py-1 rounded-full font-medium">保存</button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3">
+            <span className="text-cream/60 text-xs whitespace-nowrap">記録者</span>
+            <div className="flex gap-2 flex-1">
+              {users.map(u => (
+                <button
+                  key={u}
+                  onClick={() => setUser(u)}
+                  className={`flex-1 py-1.5 rounded-full text-sm font-medium transition-all ${user === u ? 'bg-cream text-espresso' : 'bg-mocha/50 text-cream/70 border border-cream/20'}`}
+                >
+                  {u}
+                </button>
+              ))}
+            </div>
+            <button onClick={() => { setDraftNames(users); setEditingNames(true); }} className="text-cream/40 text-xs hover:text-cream/70 transition-colors whitespace-nowrap">✎ 編集</button>
+          </div>
+        )}
+      </div>
+
+      <div className="max-w-md mx-auto px-4 py-5 space-y-5">
+
+        {/* Status Card */}
+        <div className="bg-white/70 backdrop-blur rounded-2xl p-5 card-shadow border border-latte/60">
+          <div className="flex items-center justify-between mb-4">
+            <StatusBadge status={status} />
+            <div className="text-right">
+              <p className="text-xs text-sand">合計勤務時間</p>
+              <p className="text-lg font-serif font-bold text-espresso">{formatMinutes(totalMins)}</p>
+            </div>
+          </div>
+
+          {/* Clock Button */}
+          <button
+            onClick={handleClockBtn}
+            className={`btn-primary w-full py-4 rounded-xl font-medium text-base tracking-wide ${
+              isWorking
+                ? 'bg-mocha text-cream shadow-md'
+                : canStart
+                ? 'bg-sage text-white shadow-md'
+                : 'bg-latte text-sand cursor-not-allowed'
+            }`}
+            disabled={!canStart && !isWorking}
+          >
+            {isWorking ? `⏹ 勤務終了（${activeShift + 1}回目）` : canStart ? '▶ 勤務開始' : '本日の打刻は終了しています'}
+          </button>
+        </div>
+
+        {/* Shift Records */}
+        <div className="bg-white/70 backdrop-blur rounded-2xl p-5 card-shadow border border-latte/60">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-medium text-espresso">打刻記録</h2>
+            <button
+              onClick={() => setEditMode(e => !e)}
+              className={`text-xs px-3 py-1 rounded-full border transition-all ${editMode ? 'bg-mocha/10 border-mocha/30 text-mocha' : 'border-latte text-sand hover:border-mocha/30'}`}
+            >
+              {editMode ? '✓ 編集モード' : '✎ 手動調整'}
+            </button>
+          </div>
+          <div className="space-y-2.5">
+            {shifts.map((s, i) => (
+              <ShiftRow
+                key={i}
+                idx={i}
+                shift={s}
+                active={activeShift}
+                onStartTime={setStart}
+                onEndTime={setEnd}
+                editMode={editMode}
+              />
+            ))}
+            {!editMode && shifts.every(s => !s.start && !s.end) && (
+              <p className="text-center text-sand text-sm py-3">まだ記録がありません</p>
+            )}
+          </div>
+        </div>
+
+        {/* Daily Report */}
+        <div className="bg-white/70 backdrop-blur rounded-2xl p-5 card-shadow border border-latte/60">
+          <h2 className="text-sm font-medium text-espresso mb-4 flex items-center gap-2">
+            <span>📋</span> 日報
+          </h2>
+          <div className="space-y-4">
+            <ReportField
+              label="今日やったこと"
+              icon="🌱"
+              value={report.done}
+              onChange={v => setReport(r => ({ ...r, done: v }))}
+              placeholder="取り組んだタスクや完了したことを書いてみましょう..."
+            />
+            <div className="section-divider" />
+            <ReportField
+              label="今日の学び"
+              icon="✨"
+              value={report.learned}
+              onChange={v => setReport(r => ({ ...r, learned: v }))}
+              placeholder="気づいたこと、学んだこと、発見..."
+            />
+            <div className="section-divider" />
+            <ReportField
+              label="Claudeに相談したこと"
+              icon="☕"
+              value={report.consulted}
+              onChange={v => setReport(r => ({ ...r, consulted: v }))}
+              placeholder="AIに聞いたこと、壁打ちしたこと..."
+            />
+            <div className="section-divider" />
+            <ReportField
+              label="明日やること"
+              icon="🌄"
+              value={report.tomorrow}
+              onChange={v => setReport(r => ({ ...r, tomorrow: v }))}
+              placeholder="明日のタスクや目標..."
+            />
+          </div>
+        </div>
+
+        {/* Summary & Submit */}
+        <div className="bg-espresso rounded-2xl p-5 card-shadow">
+          <div className="flex justify-between items-center mb-4">
+            <div>
+              <p className="text-sand/70 text-xs mb-0.5">本日の合計作業時間</p>
+              <p className="text-cream font-serif text-2xl font-bold">{formatMinutes(totalMins)}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-sand/70 text-xs mb-0.5">記録回数</p>
+              <p className="text-cream text-lg font-medium">{shifts.filter(s => s.start && s.end).length} / 3 回</p>
+            </div>
+          </div>
+          <div className="section-divider mb-4 opacity-30" />
+          <button
+            onClick={handleSubmit}
+            className={`btn-primary w-full py-4 rounded-xl font-medium text-sm tracking-wide transition-all ${
+              submitted
+                ? 'bg-sage text-white'
+                : 'bg-latte text-espresso hover:bg-sand'
+            }`}
+          >
+            {sending ? '⏳ 送信中...' : submitted ? '✅ 送信しました！' : '📊 Googleスプレッドシートへ送信'}
+          </button>
+          <p className="text-center text-sand/50 text-xs mt-2">GAS_URL を設定すると実際に送信されます</p>
+        </div>
+
+        <div className="h-8" />
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
