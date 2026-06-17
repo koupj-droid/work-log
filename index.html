@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Café Timesheet</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
-  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/react@18.2.0/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.23.6/babel.min.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -56,7 +56,7 @@ function loadUsers() {
   try {
     const saved = localStorage.getItem('worklog_users');
     return saved ? JSON.parse(saved) : DEFAULT_USERS;
-  } catch { return DEFAULT_USERS; }
+  } catch (e) { return DEFAULT_USERS; }
 }
 
 const INITIAL_SHIFTS = () => [
